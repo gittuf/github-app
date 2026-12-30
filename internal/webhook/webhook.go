@@ -692,8 +692,20 @@ func (g *GittufApp) handlePullRequestReview(ctx context.Context, event *github.P
 	baseRef := event.GetPullRequest().GetBase().GetRef()
 
 	// Who was the approver?
-	reviewer := event.Review.GetUser()
+	reviewer := event.GetReview().GetUser()
 	reviewerIdentifier := fmt.Sprintf("%s+%d", reviewer.GetLogin(), reviewer.GetID())
+
+	switch event.GetAction() {
+	case reviewTypeSubmitted:
+		if event.GetReview().GetState() != reviewStateApproved {
+			log.Default().Printf("Review from %s is not approval", reviewer.GetLogin())
+			return nil
+		}
+	case reviewTypeDismissed:
+	default:
+		log.Default().Printf("Ignoring pull request review action '%s'", event.GetAction())
+		return nil
+	}
 
 	cloneURL := event.GetPullRequest().GetBase().GetRepo().GetCloneURL()
 	parsedURL, err := url.Parse(cloneURL)
@@ -746,11 +758,6 @@ func (g *GittufApp) handlePullRequestReview(ctx context.Context, event *github.P
 	var message string
 	switch event.GetAction() {
 	case reviewTypeSubmitted:
-		if event.GetReview().GetState() != reviewStateApproved {
-			log.Default().Printf("Review from %s is not approval", reviewer.GetLogin())
-			return nil
-		}
-
 		opts := []githubopts.Option{
 			githubopts.WithGitHubBaseURL(g.Params.GitHubURL),
 			githubopts.WithGitHubTokenSource(transport),
@@ -774,6 +781,8 @@ func (g *GittufApp) handlePullRequestReview(ctx context.Context, event *github.P
 		}
 
 		message = fmt.Sprintf("Observed dismissal of prior approval %s issued by %s (@%s)", event.GetReview().GetHTMLURL(), reviewerIdentifier, reviewer.GetLogin())
+	default:
+		return nil
 	}
 
 	if err := gitRepo.Push("origin", []string{"refs/gittuf/*"}); err != nil {
